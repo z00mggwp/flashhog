@@ -1,6 +1,7 @@
 package main
 
 import (
+	"debug/elf"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -44,9 +45,9 @@ func TestOwner(t *testing.T) {
 		{"micros", "/x/cores/arduino/wiring.c", "Arduino core"},
 		{"String::concat", "/x/cores/arduino/WString.cpp", "String"},
 		{"vfprintf", "", "printf"}, {"__ftoa_engine", "", "printf"}, {"__mulsf3", "", "math of the compiler"}, {"__fp_round", "", "math of the compiler"},
-		{"malloc", "", "malloc"}, {"thing", "", "other"},
+		{"malloc", "", "malloc"}, {"thing", "", "not known"}, {"water", "/home/me/plant/src/water.cpp", "your sketch"}, {"tcp_receive", "/x/packages/esp8266/lwip2/src/tcp_in.c", "SDK of the board"},
 	} {
-		if got := owner(Part{Name: c[0], File: c[1]}, c[0]); got != c[2] {
+		if got := owner(Part{Name: c[0], File: c[1]}, c[0], "/home/me/plant"); got != c[2] {
 			t.Errorf("%s in %s belongs to %q, not %q", c[0], c[1], got, c[2])
 		}
 	}
@@ -68,8 +69,8 @@ func TestReal(t *testing.T) {
 	if len(dirs) == 0 {
 		t.Fatal("nothing was built")
 	}
-	flash := regexp.MustCompile(`uses (\d+) bytes`)
-	ram := regexp.MustCompile(`variables use (\d+) bytes`)
+	flash := regexp.MustCompile(`(?:uses|ICACHE_FLASH_ATTR\), used) (\d+)`)
+	ram := regexp.MustCompile(`(?:variables use|RAM \(global, static\), used) (\d+)`)
 	for _, dir := range dirs {
 		said, err := os.ReadFile(filepath.Join(dir, "said.txt"))
 		if err != nil {
@@ -79,7 +80,7 @@ func TestReal(t *testing.T) {
 		if len(elfs) != 1 {
 			t.Fatal(dir, elfs)
 		}
-		p, err := Read(elfs[0])
+		p, err := Read(elfs[0], "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,6 +92,14 @@ func TestReal(t *testing.T) {
 			}
 			n, _ := strconv.ParseUint(string(m[1]), 10, 64)
 			return n
+		}
+		if t.Failed() || true {
+			f, _ := elf.Open(elfs[0])
+			for _, s := range f.Sections {
+				if s.Flags&elf.SHF_ALLOC != 0 {
+					t.Logf("SECTION %s %s %x %d %v", name, s.Name, s.Addr, s.Size, s.Type)
+				}
+			}
 		}
 		if want := number(flash); p.Flash != want {
 			t.Errorf("RESULT %s: flash is %d, the Arduino IDE says %d", name, p.Flash, want)
@@ -104,7 +113,7 @@ func TestReal(t *testing.T) {
 		for _, x := range p.Parts {
 			if x.Flash {
 				f += x.Size
-				if x.Owner == "other" {
+				if x.Owner == "not known" {
 					other += x.Size
 				}
 			}

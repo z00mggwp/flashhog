@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -74,8 +75,8 @@ func where(f *elf.File, s *elf.Section) place {
 	}
 }
 
-// Read takes a finished .elf file apart.
-func Read(name string) (*Program, error) {
+// Read takes a finished .elf file apart. What was written in the project folder is the sketch.
+func Read(name, project string) (*Program, error) {
 	f, err := elf.Open(name)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not a finished program: %v", name, err)
@@ -166,8 +167,12 @@ func Read(name string) (*Program, error) {
 			} else {
 				part.File, part.Line = notes.lookup(one.Value &^ thumb(f))
 			}
-			part.Owner = owner(part, one.Name)
-			p.Parts = append(p.Parts, part)
+			part.Owner = owner(part, one.Name, project)
+			if elf.ST_TYPE(one.Info) == elf.STT_OBJECT {
+				p.Parts = append(p.Parts, part)
+			} else {
+				p.Parts = append(p.Parts, notes.split(part, project)...)
+			}
 			at = stop
 		}
 		gap(end)
@@ -253,6 +258,55 @@ func (n *notes) lookup(addr uint64) (string, int) {
 		return n.rows[i].file, n.rows[i].line
 	}
 	return "", 0
+}
+
+// split gives every piece of a function to whoever wrote it. The compiler puts small functions into
+// the ones that call them, so that main often holds half of a library.
+func (n *notes) split(p Part, project string) []Part {
+	if p.Owner == "printf" || p.Owner == "malloc" || p.Owner == "math of the compiler" {
+		return []Part{p}
+	}
+	end := p.Addr + p.Size
+	i := sort.Search(len(n.rows), func(i int) bool { return n.rows[i].addr > p.Addr })
+	sizes := map[string]uint64{}
+	spots := map[string]row{}
+	now, at := p.Owner, p.Addr
+	for ; i <= len(n.rows); i++ {
+		to := end
+		if i < len(n.rows) && n.rows[i].addr < end {
+			to = n.rows[i].addr
+		}
+		sizes[now] += to - at
+		at = to
+		if to == end {
+			break
+		}
+		r := n.rows[i]
+		if r.end || r.file == "" {
+			continue
+		}
+		// Headers of the compiler say nothing about who used them, so the piece before decides
+		if o := owner(Part{File: r.file}, "", project); o != "not known" {
+			now = o
+			if _, ok := spots[o]; !ok {
+				spots[o] = r
+			}
+		}
+	}
+	var out []Part
+	for o, size := range sizes {
+		if size == 0 {
+			continue
+		}
+		one := p
+		one.Owner, one.Size = o, size
+		if o != p.Owner {
+			one.File, one.Line = spots[o].file, spots[o].line
+		}
+		out = append(out, one)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].Owner < out[b].Owner })
+	return out
 }
 
 func readNotes(f *elf.File) *notes {
@@ -383,12 +437,12 @@ func isConst(t dwarf.Type) bool {
 
 var (
 	library   = regexp.MustCompile(`(?i)/libraries/([^/]+)/|/libdeps/[^/]+/([^/]+)/`)
-	printing  = regexp.MustCompile(`^(?:_*v?s?n?i?f?printf(?:_[rl])?|_*(?:sv?|v)f?i?printf_r|.*_printf_(?:float|i|common).*|dtoa.*|__ftoa_engine|__ultoa_invert|_*(?:fputc|fwrite|strnlen_P|strnlen)|ultoa.*|ltoa.*|_ntoa.*|_vsnprintf.*|vfprintf.*)$`)
+	printing  = regexp.MustCompile(`^(?:_*v?s?n?i?f?printf(?:_[rl])?|_*(?:sv?|v)f?i?printf_r|.*_printf_(?:float|i|common).*|_?dtoa(?:_r)?|dtoa_.*|__ftoa_engine|__ultoa_invert|_*(?:fputc|fwrite|strnlen_P|strnlen)|ultoa.*|ltoa.*|_ntoa.*|_vsnprintf.*|vfprintf.*)$`)
 	math      = regexp.MustCompile(`^(?:__(?:add|sub|mul|div|cmp|eq|ne|lt|le|gt|ge|unord|fix|fixuns|float|floatuns|extend|trunc|neg|aeabi_[df])[a-z0-9_]*(?:sf|df|hf|si|2f|2d)?[a-z0-9_]*|__fp_.*|(?:sin|cos|tan|asin|acos|atan2?|sqrt|pow|exp|log|log10|floor|ceil|round|fmod|ldexp|modf|scalbn|inverse|square)f?)$`)
 	allocator = regexp.MustCompile(`^(?:_*(?:malloc|free|realloc|calloc)(?:_r)?|__brkval|__flp|__malloc_.*|operator (?:new|delete).*)$`)
 )
 
-func owner(p Part, raw string) string {
+func owner(p Part, raw, project string) string {
 	file := strings.ReplaceAll(p.File, "\\", "/")
 	lower := strings.ToLower(file)
 	if printing.MatchString(p.Name) || printing.MatchString(raw) {
@@ -400,6 +454,9 @@ func owner(p Part, raw string) string {
 	if math.MatchString(p.Name) || math.MatchString(raw) {
 		return "math of the compiler"
 	}
+	if project != "" && !strings.Contains(lower, "/.pio/") && strings.HasPrefix(lower, strings.ToLower(strings.TrimSuffix(filepath.ToSlash(project), "/"))+"/") {
+		return "your sketch"
+	}
 	if m := library.FindStringSubmatch(file); m != nil {
 		return strings.ReplaceAll(m[1]+m[2], "_", " ")
 	}
@@ -408,14 +465,16 @@ func owner(p Part, raw string) string {
 		return "String"
 	case strings.Contains(lower, "/cores/") || strings.Contains(lower, "/variants/") || strings.Contains(lower, "/framework-"):
 		return coreName(file, p.Name)
-	case strings.Contains(lower, "/sketch/") || strings.HasSuffix(lower, ".ino") || strings.HasSuffix(lower, ".ino.cpp") || strings.Contains(lower, "/src/"):
+	case strings.Contains(lower, "/sketch/") || strings.HasSuffix(lower, ".ino") || strings.HasSuffix(lower, ".ino.cpp"):
 		return "your sketch"
-	case strings.Contains(lower, "/esp-idf/") || strings.Contains(lower, "/components/") || strings.Contains(lower, "/pico-sdk/"):
+	case strings.Contains(lower, "/esp-idf/") || strings.Contains(lower, "/components/") || strings.Contains(lower, "/pico-sdk/") || strings.Contains(lower, "/packages/") || strings.Contains(lower, "/lwip") || strings.Contains(lower, "/tinyusb/"):
 		return "SDK of the board"
 	case strings.HasPrefix(p.Name, "__vector_") || p.Name == "__vectors":
 		return "Arduino core"
+	case p.Name == "Serial" || strings.HasPrefix(p.Name, "HardwareSerial::"):
+		return "Serial"
 	}
-	return "other"
+	return "not known"
 }
 
 func coreName(file, name string) string {

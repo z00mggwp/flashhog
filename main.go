@@ -50,7 +50,7 @@ func main() {
 	build, err := Find(what)
 	if err == nil {
 		var p *Program
-		if p, err = Read(build.Elf); err == nil {
+		if p, err = Read(build.Elf, build.Sketch); err == nil {
 			info, _ := os.Stdout.Stat()
 			colour := info != nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == ""
 			fmt.Print(Report(p, build, readSketch(build.Sketch), all, colour))
