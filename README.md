@@ -1,3 +1,5 @@
+> **Note:** This project is no longer actively developed. The code and releases stay available.
+
 # flashhog
 
 "Sketch uses 31984 bytes (99%) of program storage space." And who used them?
