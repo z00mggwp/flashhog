@@ -6,6 +6,13 @@ flashhog shows what fills the flash and the RAM of your Arduino sketch: which li
 
 ![flashhog in a terminal](docs/flashhog.png)
 
+With [Scoop](https://scoop.sh):
+
+```
+scoop bucket add z00 https://github.com/z00mggwp/scoop-bucket
+scoop install z00/flashhog
+```
+
 ## Use it
 
 Take the file for your system from the [releases](https://github.com/z00mggwp/flashhog/releases), or with Go:
