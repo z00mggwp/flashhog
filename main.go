@@ -147,7 +147,7 @@ func Report(p *Program, b *Build, sources []source, all, colour bool) string {
 		if full > 30 {
 			full = 30
 		}
-		fmt.Fprintf(&out, "%-6s %9s of %s bytes  %s%s %s\n", label, big(used), big(most), paint(code, strings.Repeat("█", full)), paint("2", strings.Repeat("░", 30-full)), paint(code, fmt.Sprintf("%d %%", percent)))
+		fmt.Fprintf(&out, "%-6s %9s of %7s bytes  %s%s %s\n", label, big(used), big(most), paint(code, strings.Repeat("█", full)), paint("2", strings.Repeat("░", 30-full)), paint(code, fmt.Sprintf("%d %%", percent)))
 	}
 	total("Flash", p.Flash, limit.flash)
 	total("RAM", p.RAM, limit.ram)
