@@ -63,8 +63,13 @@ jobs:
           arduino-cli compile -b arduino:avr:uno testdata/Greedy > /dev/null
           ./flashhog testdata/Greedy | grep 'avr:uno'
           ./flashhog --all testdata/Greedy | sed 's/^/ALL /' | head -150
+      - name: Picture for the README
+        if: matrix.name == 'avr'
+        continue-on-error: true
+        run: |
           go install github.com/charmbracelet/freeze@latest
-          mkdir -p picture; CLICOLOR_FORCE=1 ./flashhog testdata/Greedy | ~/go/bin/freeze --language ansi --window --padding 24 --font.size 15 --background "#12140f" -o picture/flashhog.png
+          # freeze 0.2.2 can crash when Go 1.27 cleans up its memory, so it does not clean up here
+          mkdir -p picture; CLICOLOR_FORCE=1 ./flashhog testdata/Greedy | GOGC=off ~/go/bin/freeze --language ansi --window --padding 24 --font.size 15 --background "#12140f" -o picture/flashhog.png
       - uses: actions/upload-artifact@v4
         if: matrix.name == 'avr'
         with: { name: picture, path: picture }
