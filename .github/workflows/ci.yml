@@ -1,0 +1,67 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: |
+          if [ ! -e go.sum ]; then go mod tidy; echo "SUM"; cat go.sum; cat go.mod; fi
+          gofmt -l -d .
+          go vet ./...
+          go test -v ./...
+  boards:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: avr, core: "arduino:avr", boards: "arduino:avr:uno arduino:avr:mega arduino:avr:leonardo", url: "" }
+          - { name: esp8266, core: "esp8266:esp8266", boards: "esp8266:esp8266:generic", url: "https://arduino.esp8266.com/stable/package_esp8266com_index.json" }
+          - { name: esp32, core: "esp32:esp32", boards: "esp32:esp32:esp32 esp32:esp32:esp32c3", url: "https://espressif.github.io/arduino-esp32/package_esp32_index.json" }
+          - { name: rp2040, core: "rp2040:rp2040", boards: "rp2040:rp2040:rpipico", url: "https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json" }
+          - { name: samd, core: "arduino:samd", boards: "arduino:samd:mkrzero", url: "" }
+    name: like the IDE on ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - uses: arduino/setup-arduino-cli@v2
+      - run: |
+          [ -e go.sum ] || go mod tidy
+          go build .
+          [ -z "${{ matrix.url }}" ] || arduino-cli config init --additional-urls "${{ matrix.url }}"
+          arduino-cli core update-index > /dev/null
+          arduino-cli core install ${{ matrix.core }} > /dev/null
+          if [ ${{ matrix.name }} = avr ]; then
+            arduino-cli lib install Servo "Adafruit SSD1306" > /dev/null
+            EXTRA="$(find ~/Arduino/libraries -path '*examples/ssd1306_128x64_i2c' -type d | head -1)"
+          fi
+          mkdir built
+          for board in ${{ matrix.boards }}; do
+            for sketch in testdata/Greedy $EXTRA; do
+              S="$sketch"
+              if [ ${{ matrix.name }} != avr ]; then mkdir -p plain/Plain; grep -vi servo "$sketch/Greedy.ino" > plain/Plain/Plain.ino; S=plain/Plain; fi
+              D="built/$(echo "$board-$(basename "$S")" | tr ':' '-')"
+              mkdir -p "$D"
+              arduino-cli compile -b "$board" --build-path "$PWD/out" "$S" > "$D/said.txt" 2>&1 || { tail -30 "$D/said.txt"; exit 1; }
+              cp out/*.elf "$D/"; cp out/build.options.json "$D/"
+              ./flashhog "$D"/*.elf | sed 's/^/REPORT /'
+              rm -rf out
+            done
+          done
+          BUILT="$PWD/built" go test -v -run Real .
+      - name: Find the program by itself
+        if: matrix.name == 'avr'
+        run: |
+          arduino-cli compile -b arduino:avr:uno testdata/Greedy > /dev/null
+          ./flashhog testdata/Greedy | grep 'avr:uno'
+          cd testdata/Greedy && ../../flashhog --all | sed 's/^/ALL /' | head -150
