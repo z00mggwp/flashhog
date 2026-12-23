@@ -177,10 +177,17 @@ func Read(name, project string) (*Program, error) {
 		}
 		gap(end)
 		if free > 0 {
-			p.Parts = append(p.Parts, Part{Name: s.Name + " without a name", Size: free, Flash: w.flash, RAM: w.ram, Owner: "start-up and tables"})
+			p.Parts = append(p.Parts, Part{Name: s.Name + " without a name", Size: free, Flash: w.flash, RAM: w.ram, Owner: unnamed(s.Name)})
 		}
 	}
 	return p, nil
+}
+
+func unnamed(section string) string {
+	if section == ".ota" || section == ".partition" {
+		return "loader for updates"
+	}
+	return "start-up and tables"
 }
 
 // On ARM the lowest bit of an address says which kind of code it is.

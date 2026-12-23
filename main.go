@@ -52,7 +52,7 @@ func main() {
 		var p *Program
 		if p, err = Read(build.Elf, build.Sketch); err == nil {
 			info, _ := os.Stdout.Stat()
-			colour := info != nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == ""
+			colour := (info != nil && info.Mode()&os.ModeCharDevice != 0 || os.Getenv("CLICOLOR_FORCE") != "") && os.Getenv("NO_COLOR") == ""
 			fmt.Print(Report(p, build, readSketch(build.Sketch), all, colour))
 			return
 		}
@@ -158,7 +158,7 @@ func Report(p *Program, b *Build, sources []source, all, colour bool) string {
 		shown := 0
 		var rest uint64
 		for _, g := range list {
-			if !all && (shown >= 8 || g.size*100 < whole) {
+			if !all && g.name != "your sketch" && (shown >= 8 || g.size*100 < whole) {
 				rest += g.size
 				continue
 			}

@@ -64,7 +64,7 @@ jobs:
           ./flashhog testdata/Greedy | grep 'avr:uno'
           ./flashhog --all testdata/Greedy | sed 's/^/ALL /' | head -150
           go install github.com/charmbracelet/freeze@latest
-          mkdir -p picture; ~/go/bin/freeze --execute "./flashhog testdata/Greedy" --window --padding 24 --font.size 15 --background "#12140f" -o picture/flashhog.png
+          mkdir -p picture; CLICOLOR_FORCE=1 ./flashhog testdata/Greedy | ~/go/bin/freeze --language ansi --window --padding 24 --font.size 15 --background "#12140f" -o picture/flashhog.png
       - uses: actions/upload-artifact@v4
         if: matrix.name == 'avr'
         with: { name: picture, path: picture }

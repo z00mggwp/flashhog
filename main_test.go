@@ -59,6 +59,16 @@ func TestBig(t *testing.T) {
 	}
 }
 
+var forgotten = []struct {
+	board, section string
+	flash          bool
+}{
+	{"rp2040", ".data", true}, {"rp2040", ".ota", true}, {"rp2040", ".partition", true},
+	// The core of the ESP8266 lists these one by one, but not in the total
+	{"esp8266", ".data", true}, {"esp8266", ".rodata", true}, {"esp8266", ".text", true}, {"esp8266", ".text1", true},
+	{"esp8266", ".noinit", true}, {"esp8266", ".noinit", false},
+}
+
 // The whole way, with programs that arduino-cli built. BUILT names a file with lines: board, sketch, output of arduino-cli.
 func TestReal(t *testing.T) {
 	list := os.Getenv("BUILT")
@@ -93,26 +103,38 @@ func TestReal(t *testing.T) {
 			n, _ := strconv.ParseUint(string(m[1]), 10, 64)
 			return n
 		}
-		if t.Failed() || true {
-			f, _ := elf.Open(elfs[0])
-			for _, s := range f.Sections {
-				if s.Flags&elf.SHF_ALLOC != 0 {
-					t.Logf("SECTION %s %s %x %d %v", name, s.Name, s.Addr, s.Size, s.Type)
+		// Two cores leave out things that do need room. Here they are named, and nothing else may be different
+		var moreFlash, moreRAM uint64
+		f, err := elf.Open(elfs[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range f.Sections {
+			for _, c := range forgotten {
+				if strings.HasPrefix(name, c.board) && s.Name == c.section {
+					if c.flash {
+						moreFlash += s.Size
+					} else {
+						moreRAM += s.Size
+					}
 				}
 			}
+			if s.Flags&elf.SHF_ALLOC != 0 {
+				t.Logf("SECTION %s %s %x %d %v", name, s.Name, s.Addr, s.Size, s.Type)
+			}
 		}
-		if want := number(flash); p.Flash != want {
+		if want := number(flash) + moreFlash; p.Flash != want {
 			t.Errorf("RESULT %s: flash is %d, the Arduino IDE says %d", name, p.Flash, want)
 		}
 		if ram.Match(said) {
-			if want := number(ram); p.RAM != want {
+			if want := number(ram) + moreRAM; p.RAM != want {
 				t.Errorf("RESULT %s: RAM is %d, the Arduino IDE says %d", name, p.RAM, want)
 			}
 		}
-		var f, r, other uint64
+		var inFlash, r, other uint64
 		for _, x := range p.Parts {
 			if x.Flash {
-				f += x.Size
+				inFlash += x.Size
 				if x.Owner == "not known" {
 					other += x.Size
 				}
@@ -121,8 +143,8 @@ func TestReal(t *testing.T) {
 				r += x.Size
 			}
 		}
-		if f != p.Flash || r != p.RAM {
-			t.Errorf("RESULT %s: the parts are %d and %d, together it is %d and %d", name, f, r, p.Flash, p.RAM)
+		if inFlash != p.Flash || r != p.RAM {
+			t.Errorf("RESULT %s: the parts are %d and %d, together it is %d and %d", name, inFlash, r, p.Flash, p.RAM)
 		}
 		t.Logf("RESULT %s: %d flash, %d RAM, owner not known for %d %%", name, p.Flash, p.RAM, other*100/p.Flash)
 	}
